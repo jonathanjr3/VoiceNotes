@@ -5,14 +5,14 @@
 //  Created by Jonathan Rajya on 07/07/2025.
 //
 
+import SwiftData
 import SwiftUI
 
 struct VoiceNotesView: View {
     @Environment(\.modelContext) private var modelContext
-    private var audioRecorder = AudioRecorder.shared
+    @Bindable private var audioRecorder = AudioRecorder.shared
     
     @State private var permissionsManager = PermissionsManager()
-    @State private var transcriptionService = TranscriptionService()
     @State private var searchText = ""
     @State private var isShowingRecordingView = false
     @State private var isShowingSettingsView = false
@@ -64,13 +64,12 @@ struct VoiceNotesView: View {
                     }
                 }
             }
-            .onAppear {
-                audioRecorder.setup(modelContext: modelContext)
-                permissionsManager.checkPermissions()
-                if permissionsManager.micPermission == .undetermined || permissionsManager.speechPermission == .notDetermined {
-                    permissionsManager.requestPermissions()
-                }
-                transcriptionService.processPendingRecordings(modelContext: modelContext)
+            .task {
+                let transcriptionService = TranscriptionService(modelContext: modelContext)
+                audioRecorder.setup(modelContext: modelContext, transcriptionService: transcriptionService)
+                await permissionsManager.requestPermissions()
+                await transcriptionService.prepare()
+                await transcriptionService.processPendingRecordings()
             }
             .sheet(isPresented: $isShowingRecordingView) {
                 RecordingView()
@@ -82,13 +81,8 @@ struct VoiceNotesView: View {
                 DateFilterView(filterDate: $filterDate)
                     .presentationDetents([.medium])
             }
-            .alert("Error", isPresented: Binding(
-                get: { audioRecorder.showErrorAlert },
-                set: { audioRecorder.showErrorAlert = $0 }
-            ), actions: {
-                Button("OK") {
-                    audioRecorder.showErrorAlert = false
-                }
+            .alert("Error", isPresented: $audioRecorder.showErrorAlert, actions: {
+                Button("OK") { }
             }, message: {
                 Text(audioRecorder.errorMessage)
             })

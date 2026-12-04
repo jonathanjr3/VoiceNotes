@@ -5,56 +5,73 @@
 //  Created by Jonathan Rajya on 11/07/2025.
 //
 
-import Foundation
-import SwiftData
+import AVFoundation
 import Speech
+import SwiftData
 
-@Observable
-class TranscriptionService {
-    private let speechRecognizer = SFSpeechRecognizer()!
+/// Transcribes saved recordings that don't have a transcript yet, on the device.
+@MainActor
+final class TranscriptionService {
+    private let modelContext: ModelContext
+    private var isProcessing = false
 
-    func processPendingRecordings(modelContext: ModelContext) {
-        let predicate = #Predicate<Recording> { !$0.isTranscriptFinal }
-        let fetchDescriptor = FetchDescriptor(predicate: predicate)
-        
-        guard let recordingsToProcess = try? modelContext.fetch(fetchDescriptor), !recordingsToProcess.isEmpty else {
-            return
-        }
+    init(modelContext: ModelContext) {
+        self.modelContext = modelContext
+    }
 
-        for recording in recordingsToProcess {
-            reTranscribe(recording: recording, modelContext: modelContext)
+    /// Downloads the model that live transcription needs, if necessary.
+    func prepare() async {
+        guard let transcriber = await SpeechTranscriber.make(isLive: true) else { return }
+        do {
+            try await Self.installAssets(for: transcriber)
+        } catch {
+            print("Failed to download the transcription model: \(error)")
         }
     }
 
-    private func reTranscribe(recording: Recording, modelContext: ModelContext) {
-        guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return }
+    func processPendingRecordings() async {
+        guard !isProcessing else { return }
+        isProcessing = true
+        defer { isProcessing = false }
 
-        let audioURL = recording.fileURL
+        let descriptor = FetchDescriptor<Recording>(predicate: #Predicate { !$0.isTranscriptFinal })
+        for recording in (try? modelContext.fetch(descriptor)) ?? [] {
+            await transcribe(recording)
+        }
+    }
 
-        let request = SFSpeechURLRecognitionRequest(url: audioURL)
-        request.shouldReportPartialResults = false
+    private func transcribe(_ recording: Recording) async {
+        do {
+            let transcript = try await Self.transcribe(recording.fileURL)
+            // It may have been deleted, or have received its live transcript, in the meantime.
+            guard !recording.isDeleted, recording.modelContext != nil, !recording.isTranscriptFinal else { return }
+            recording.setTranscript(transcript)
+            try modelContext.save()
+        } catch {
+            // Left to try again at the next launch. For example, there may be no connection to download the model.
+            print("Transcription failed: \(error)")
+        }
+    }
 
-        speechRecognizer.recognitionTask(with: request) { result, error in
-            if let result = result, result.isFinal {
-                recording.transcript = result.bestTranscription.formattedString
-                let segmentTimings = result.bestTranscription.segments.map {
-                    SegmentTiming(text: $0.substring, startTime: $0.timestamp)
-                }
-                
-                do {
-                    let data = try JSONEncoder().encode(segmentTimings)
-                    recording.segmentTimingsData = data
-                    recording.isTranscriptFinal = true
-                    try modelContext.save()
-                } catch {
-                    print("Failed to save final transcript: \(error)")
-                }
-            } else if let error = error {
-                recording.isTranscriptFinal = true
-                recording.segmentTimingsData = nil
-                recording.transcript = ""
-                print("Re-transcription failed: \(error)")
-            }
+    /// Returns an empty transcript if there's nothing to transcribe, or no way to.
+    nonisolated private static func transcribe(_ url: URL) async throws -> Transcript {
+        guard let transcriber = await SpeechTranscriber.make(isLive: false), let file = try? AVAudioFile(forReading: url)
+        else { return Transcript() }
+        try await installAssets(for: transcriber)
+
+        async let transcript = transcriber.results.reduce(into: Transcript()) { $0.append($1.text) }
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        if let end = try await analyzer.analyzeSequence(from: file) {
+            try await analyzer.finalizeAndFinish(through: end)
+        } else {
+            await analyzer.cancelAndFinishNow()
+        }
+        return try await transcript
+    }
+
+    nonisolated private static func installAssets(for transcriber: SpeechTranscriber) async throws {
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            try await request.downloadAndInstall()
         }
     }
 }

@@ -10,7 +10,6 @@ import SwiftUI
 struct RecordingView: View {
     @State private var audioRecorder = AudioRecorder.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var isSaving = false
     
     private var buttonTitle: String {
         if audioRecorder.isRecording && !audioRecorder.isPaused { return "Pause" }
@@ -33,7 +32,7 @@ struct RecordingView: View {
                         .frame(height: 100)
                     
                     if audioRecorder.isRecording {
-                        LiveWaveformView(audioLevels: audioRecorder.audioLevels, color: .red)
+                        WaveformView(monitor: audioRecorder.waveform, automaticColor: .red)
                             .frame(height: 100)
                     }
                 }
@@ -54,8 +53,7 @@ struct RecordingView: View {
                 VStack {
                     if audioRecorder.isRecording {
                         Button("Stop", systemImage: "stop.fill") {
-                            isSaving = true
-                            audioRecorder.stopRecording()
+                            Task { await audioRecorder.stopRecording() }
                         }
                         .buttonStyle(.borderedProminent)
                         .font(.headline)
@@ -64,7 +62,7 @@ struct RecordingView: View {
                     
                     Button {
                         if !audioRecorder.isRecording {
-                            audioRecorder.startRecording()
+                            Task { await audioRecorder.startRecording() }
                         } else if audioRecorder.isPaused {
                             audioRecorder.resumeRecording()
                         } else {
@@ -89,35 +87,15 @@ struct RecordingView: View {
                 }
                 .padding(.bottom, 40)
             }
-            .disabled(isSaving)
-            
-            if isSaving {
-                Color.black.opacity(0.4)
-                    .edgesIgnoringSafeArea(.all)
-                
-                VStack {
-                    ProgressView()
-                        .padding()
-                        .background(Color.white)
-                        .cornerRadius(10)
-                    Text("Saving Recording...")
-                        .foregroundStyle(.white)
-                        .padding(.top, 8)
-                }
-            }
         }
-        .onAppear {
-            audioRecorder.onRecordingFinished = {
-                isSaving = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    dismiss()
-                }
+        .onChange(of: audioRecorder.isRecording) { _, isRecording in
+            // However it was stopped, the recording has been saved.
+            if !isRecording {
+                dismiss()
             }
         }
         .onDisappear {
-            if audioRecorder.isRecording {
-                audioRecorder.stopRecording()
-            }
+            Task { await audioRecorder.stopRecording() }
         }
         .interactiveDismissDisabled(audioRecorder.isRecording)
     }

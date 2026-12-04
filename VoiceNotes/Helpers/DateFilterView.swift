@@ -14,7 +14,7 @@ struct DateFilterView: View {
     @State private var selectedDate = Date()
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             VStack {
                 DatePicker(
                     "Filter by Date",

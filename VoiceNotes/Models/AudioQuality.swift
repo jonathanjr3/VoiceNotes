@@ -5,62 +5,51 @@
 //  Created by Jonathan Rajya on 07/07/2025.
 //
 
-import SwiftUI
 import AVFoundation
 
-enum AudioQuality: String, CaseIterable, Identifiable {
+nonisolated enum AudioQuality: String, CaseIterable, Identifiable {
     case low = "Low"
     case medium = "Medium"
     case high = "High"
-    
-    var id: String { self.rawValue }
-    
-    var settings: [String: Any] {
+
+    static let storageKey = "audioQuality"
+
+    var id: String { rawValue }
+
+    private var bitRate: Int {
         switch self {
-        case .low:
-            return [
-                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                AVSampleRateKey: 8000,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderAudioQualityKey: AVAudioQuality.low.rawValue
-            ]
-        case .medium:
-            return [
-                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                AVSampleRateKey: 12000,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
-            ]
-        case .high:
-            return [
-                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                AVSampleRateKey: 44100,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-            ]
+        case .low: 32_000
+        case .medium: 64_000
+        case .high: 128_000
         }
     }
-    
+
     var description: String {
-        switch self {
-        case .low:
-            return "32 kbps"
-        case .medium:
-            return "64 kbps"
-        case .high:
-            return "128 kbps"
-        }
+        "\(bitRate / 1000) kbps"
     }
-    
+
     var fileSizePerMinute: String {
-        let estimatedBitrate: Int
-        switch self {
-        case .low: estimatedBitrate = 32000
-        case .medium: estimatedBitrate = 64000
-        case .high: estimatedBitrate = 128000
-        }
-        let bytesPerMinute = Double(estimatedBitrate) / 8.0 * 60.0
-        let megabytesPerMinute = bytesPerMinute / (1024 * 1024)
+        let megabytesPerMinute = Double(bitRate) / 8 * 60 / 1_000_000
         return String(format: "~%.1f MB/min", megabytesPerMinute)
+    }
+
+    /// Makes an encrypted file to record audio in `format` to.
+    func makeFile(at url: URL, format: AVAudioFormat) throws -> AVAudioFile {
+        var settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: format.channelCount,
+            AVEncoderBitRateKey: bitRate,
+        ]
+        let file: AVAudioFile
+        do {
+            file = try AVAudioFile(forWriting: url, settings: settings)
+        } catch {
+            // AAC doesn't support every bit rate at the low sample rates that some Bluetooth microphones have.
+            settings[AVEncoderBitRateKey] = nil
+            file = try AVAudioFile(forWriting: url, settings: settings)
+        }
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: url.path)
+        return file
     }
 }

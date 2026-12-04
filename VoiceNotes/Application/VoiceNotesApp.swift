@@ -24,11 +24,15 @@ struct VoiceNotesApp: App {
         }
     }()
     
+    init() {
+        StopRecordingIntent.stopRecording = { await AudioRecorder.shared.stopRecording() }
+    }
+
     var body: some Scene {
         WindowGroup {
             VoiceNotesView()
                 .onReceive(NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)) { _ in
-                    audioRecorder.stopAndSaveRecording(isTerminating: true)
+                    audioRecorder.saveBeforeTerminating()
                 }
         }
         .modelContainer(sharedModelContainer)

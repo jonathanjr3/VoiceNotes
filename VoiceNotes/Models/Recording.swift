@@ -20,10 +20,14 @@ final class Recording {
     var isTranscriptFinal: Bool = true
     
     var fileURL: URL {
-        let docPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return docPath.appendingPathComponent(fileName)
+        Self.fileURL(for: fileName)
     }
-    
+
+    static func fileURL(for fileName: String) -> URL {
+        URL.documentsDirectory.appending(path: fileName)
+    }
+
+    /// Decodes the timings each time, so keep the result.
     var segmentTimings: [SegmentTiming] {
         guard let data = segmentTimingsData else { return [] }
         do {
@@ -40,14 +44,17 @@ final class Recording {
         self.createdAt = createdAt
         self.duration = duration
         
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        self.title = "Recording \(formatter.string(from: createdAt))"
+        self.title = "Recording \(createdAt.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    func setTranscript(_ newTranscript: Transcript) {
+        transcript = newTranscript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        segmentTimingsData = try? JSONEncoder().encode(newTranscript.segments)
+        isTranscriptFinal = true
     }
 }
 
-struct SegmentTiming: Codable, Hashable {
+nonisolated struct SegmentTiming: Codable, Hashable, Sendable {
     let text: String
     let startTime: TimeInterval
 }

@@ -1,0 +1,15 @@
+{
+  "originHash" : "207fc0852693cc20b820ebc848dd64094c445d05374efab68c4f5b4414846218",
+  "pins" : [
+    {
+      "identity" : "audiowaveform",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/jonathanjr3/AudioWaveform.git",
+      "state" : {
+        "revision" : "c72961e2805f7166a272395c7f986d538608701e",
+        "version" : "2.0.0"
+      }
+    }
+  ],
+  "version" : 3
+}

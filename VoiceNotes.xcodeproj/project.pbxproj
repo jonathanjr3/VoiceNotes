@@ -10,6 +10,7 @@
 		92882B4D2E21CE9B001BF657 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 92882B4C2E21CE9B001BF657 /* WidgetKit.framework */; };
 		92882B4F2E21CE9B001BF657 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 92882B4E2E21CE9B001BF657 /* SwiftUI.framework */; };
 		92882B602E21CE9E001BF657 /* VoiceNotesWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 92882B4A2E21CE9B001BF657 /* VoiceNotesWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		92A0AA032F00000100000003 /* AudioWaveform in Frameworks */ = {isa = PBXBuildFile; productRef = 92A0AA022F00000100000002 /* AudioWaveform */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -71,9 +72,6 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Helpers/Extensions.swift,
-				Models/AudioQuality.swift,
-				Models/Recording.swift,
-				Services/AudioRecorder.swift,
 			);
 			target = 92882B492E21CE9B001BF657 /* VoiceNotesWidgetExtension */;
 		};
@@ -135,6 +133,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				92A0AA032F00000100000003 /* AudioWaveform in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -234,6 +233,7 @@
 			);
 			name = VoiceNotes;
 			packageProductDependencies = (
+				92A0AA022F00000100000002 /* AudioWaveform */,
 			);
 			productName = VoiceNotes;
 			productReference = 929A9D5F2E1BFDD700E3CCB9 /* VoiceNotes.app */;
@@ -293,7 +293,7 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 1640;
-				LastUpgradeCheck = 1640;
+				LastUpgradeCheck = 2720;
 				TargetAttributes = {
 					92882B492E21CE9B001BF657 = {
 						CreatedOnToolsVersion = 16.4;
@@ -321,6 +321,7 @@
 			mainGroup = 929A9D562E1BFDD700E3CCB9;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				92A0AA012F00000100000001 /* XCRemoteSwiftPackageReference "AudioWaveform" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 929A9D602E1BFDD700E3CCB9 /* Products */;
@@ -435,11 +436,11 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.jonathan.VoiceNotes.VoiceNotesWidget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jonathanr.VoiceNotes.VoiceNotesWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -463,11 +464,11 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.jonathan.VoiceNotes.VoiceNotesWidget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jonathanr.VoiceNotes.VoiceNotesWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -525,12 +526,13 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
@@ -583,11 +585,12 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
 			};
@@ -607,7 +610,6 @@
 				INFOPLIST_FILE = VoiceNotes/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Used to record your voice notes.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Used to transcribe your voice memos.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_NSSupportsLiveActivitiesFrequentUpdates = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -619,10 +621,10 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.jonathan.VoiceNotes;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jonathanr.VoiceNotes;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -641,7 +643,6 @@
 				INFOPLIST_FILE = VoiceNotes/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Used to record your voice notes.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Used to transcribe your voice memos.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_NSSupportsLiveActivitiesFrequentUpdates = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -653,10 +654,10 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.jonathan.VoiceNotes;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jonathanr.VoiceNotes;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -669,12 +670,12 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = Z5GPX9NT7Z;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jonathan.VoiceNotesTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/VoiceNotes.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/VoiceNotes";
 			};
@@ -688,12 +689,12 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = Z5GPX9NT7Z;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jonathan.VoiceNotesTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/VoiceNotes.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/VoiceNotes";
 			};
@@ -710,7 +711,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.jonathan.VoiceNotesUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = VoiceNotes;
 			};
@@ -727,7 +728,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.jonathan.VoiceNotesUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = VoiceNotes;
 			};
@@ -782,6 +783,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		92A0AA012F00000100000001 /* XCRemoteSwiftPackageReference "AudioWaveform" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/jonathanjr3/AudioWaveform.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		92A0AA022F00000100000002 /* AudioWaveform */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 92A0AA012F00000100000001 /* XCRemoteSwiftPackageReference "AudioWaveform" */;
+			productName = AudioWaveform;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 929A9D572E1BFDD700E3CCB9 /* Project object */;
 }

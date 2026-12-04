@@ -8,23 +8,24 @@ Voice Notes is a native iOS audio recording app. The app records audio, provides
 
 * **Audio Recording**: Using `AVAudioEngine`.
 * **Audio Session Management**: The app correctly configures the audio session for recording and handles interruptions and route changes.
-* **Real-time Audio Monitoring**: Visual feedback of audio levels during both recording and playback.
-* **Transcription**: On-device transcription of recordings using `SFSpeechRecognizer`.
+* **Real-time Audio Monitoring**: A waveform during both recording and playback, drawn by [AudioWaveform](https://github.com/jonathanjr3/AudioWaveform). Its style and colour can be changed in the settings.
+* **Transcription**: On-device transcription of recordings using `SpeechAnalyzer`. Audio is never sent to a server, and no speech recognition permission is needed.
 * **Data Persistence**: Recordings and their metadata are saved using SwiftData. Audio files are encrypted.
 * **User Interface**: Built with SwiftUI. It includes a list of recordings grouped by date, a search functionality which searches across recording title and transcriptions, a date filter option and a playback view.
-* **Configurable Quality**: Select from low, medium, or high audio quality settings.
+* **Configurable Quality**: Select from low (32 kbps), medium (64 kbps), or high (128 kbps) audio quality.
 * **Live Activity**: Shows a live activity with duration of recording and a stop button to stop recording.
 
 ## Architecture and Design
 
 ### Audio System
 
-The core of the audio recording system is built around `AVAudioEngine`. This provides control over the audio processing graph, allowing for features like real-time audio level monitoring. The `AudioRecorder` class encapsulates all the recording logic, including:
+The core of the audio recording system is built around `AVAudioEngine`. This provides control over the audio processing graph, allowing for features like real-time audio level monitoring. `AudioCapture` records to a file, and passes the audio on to the waveform and to `LiveTranscriber`. The `AudioRecorder` class manages the recording, including:
 
 * **Session Management**: Setting up the `AVAudioSession` with the appropriate category and options for recording.
 * **Interruption**: The app subscribes to `AVAudioSession.interruptionNotification` to listen for any interruptions to audio. Recording pauses during interruptions like phone calls and resumes automatically if `AVAudioSession.InterruptionOptions` contains `shouldResume` as it's generally safe to resume recording if the system returns this value.
 * **Route Change Handling**: The app subscribes to `AVAudioSession.routeChangeNotification` to listen for audio route change notifications. Recording stops if the reason is anything other than `categoryChange` as this reason is triggered whenever `AVAudioSession.sharedInstance().setCategory` is called. Any other reason will cause a crash because the audio bitrate won't usually match between devices (phone's mic and bluetooth mic for example) and that's why the recording is stopped.
-* **File Management**: Audio is recorded to a temporary file, which is then saved to the app's document directory with encryption upon completion.
+* **File Management**: Audio is recorded straight to an encrypted file in the app's document directory.
+* **Transcription**: Recordings are transcribed live if the speech model has been downloaded. Otherwise `TranscriptionService` transcribes the file once it has.
 
 ### Data Persistence
 
@@ -40,6 +41,11 @@ The UI is built entirely with SwiftUI:
 * **Main View**: The `VoiceNotesView` is the main entry point, containing the list of recordings and the primary record button.
 * **Recording View**: A dedicated `RecordingView` is presented modally for new recordings, showing the recording time, a live waveform, and the live transcript.
 * **Playback View**: The `PlaybackView` allows users to listen to their recordings, view the transcript, and see a waveform of the audio.
+
+## Requirements
+
+* iOS 26.0+
+* Xcode 27+
 
 ## How to Set Up
 
