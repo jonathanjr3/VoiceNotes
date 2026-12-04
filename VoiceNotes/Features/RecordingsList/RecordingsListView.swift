@@ -51,15 +51,11 @@ struct RecordingsListView: View {
         _recordings = Query(filter: predicate, sort: [SortDescriptor(\.createdAt, order: .reverse)])
     }
     
-    private var groupedRecordings: [Date: [Recording]] {
-        guard !recordings.isEmpty else { return [:] }
-        return Dictionary(grouping: recordings) { recording in
-            Calendar.current.startOfDay(for: recording.createdAt)
-        }
-    }
-    
-    private var sortedDates: [Date] {
-        groupedRecordings.keys.sorted(by: >)
+    /// The recordings of each day, newest first.
+    private var days: [(date: Date, recordings: [Recording])] {
+        Dictionary(grouping: recordings) { Calendar.current.startOfDay(for: $0.createdAt) }
+            .sorted { $0.key > $1.key }
+            .map { ($0.key, $0.value) }
     }
     
     var body: some View {
@@ -71,22 +67,20 @@ struct RecordingsListView: View {
             }
         } else {
             List(selection: $selection) {
-                ForEach(sortedDates, id: \.self) { date in
-                    Section(header: Text(sectionHeaderTitle(for: date))) {
-                        if let recordingsForDate = groupedRecordings[date] {
-                            ForEach(recordingsForDate) { recording in
-                                NavigationLink {
-                                    PlaybackView(recording: recording)
-                                } label: {
-                                    RecordingRowView(recording: recording)
-                                }
-                                .swipeActions(allowsFullSwipe: true, content: {
-                                    Button("Delete", systemImage: "trash.fill", role: .destructive) {
-                                        delete(recording)
-                                        saveContext()
-                                    }
-                                })
+                ForEach(days, id: \.date) { day in
+                    Section(header: Text(sectionHeaderTitle(for: day.date))) {
+                        ForEach(day.recordings) { recording in
+                            NavigationLink {
+                                PlaybackView(recording: recording)
+                            } label: {
+                                RecordingRowView(recording: recording)
                             }
+                            .swipeActions(allowsFullSwipe: true, content: {
+                                Button("Delete", systemImage: "trash.fill", role: .destructive) {
+                                    delete(recording)
+                                    saveContext()
+                                }
+                            })
                         }
                     }
                 }
@@ -119,26 +113,24 @@ struct RecordingsListView: View {
     }
     
     private func deleteSelectedRecordings() {
-        do {
-            let selectedRecordings = try recordings.filter(#Predicate { selection.contains($0.id) })
-            selectedRecordings.forEach { recordingToDelete in
-                delete(recordingToDelete)
-            }
-            saveContext()
-            selection.removeAll()
-        } catch {
-            print("Failed to fetch recordings")
+        for recording in recordings where selection.contains(recording.id) {
+            delete(recording)
         }
+        saveContext()
+        selection.removeAll()
         editMode?.wrappedValue = .inactive
     }
     
     private func delete(_ recording: Recording) {
         do {
             try FileManager.default.removeItem(at: recording.fileURL)
-            modelContext.delete(recording)
+        } catch CocoaError.fileNoSuchFile {
+            // There's nothing to delete, but the recording should still go.
         } catch {
             print("Failed to delete recording file for \(recording.title): \(error)")
+            return
         }
+        modelContext.delete(recording)
     }
     
     private func saveContext() {

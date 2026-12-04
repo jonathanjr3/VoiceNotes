@@ -5,366 +5,304 @@
 //  Created by Jonathan Rajya on 07/07/2025.
 //
 
-import SwiftUI
+import ActivityKit
+import AudioWaveform
 import AVFoundation
 import SwiftData
-import Speech
-import Accelerate
-import ActivityKit
+import SwiftUI
 
-@Observable final class AudioRecorder {
+@MainActor
+@Observable
+final class AudioRecorder {
     static let shared = AudioRecorder()
-    
-    var isRecording = false
-    var isPaused = false
-    var recordingDuration: TimeInterval = 0.0
-    var liveTranscript = ""
+
+    private(set) var isRecording = false
+    private(set) var isPaused = false
+    private(set) var recordingDuration: TimeInterval = 0
+    private(set) var liveTranscript = ""
     var showErrorAlert = false
-    var errorMessage = ""
-    var audioLevels: [Float] = Array(repeating: 0.0, count: 50)
-    var modelContext: ModelContext?
-    var onRecordingFinished: (() -> Void)?
-    
-    @ObservationIgnored @AppStorage("audioQuality") private var audioQualitySetting: AudioQuality.RawValue = AudioQuality.medium.rawValue
-    
-    private var recordingTimer: Timer?
-    private let speechRecognizer = SFSpeechRecognizer()!
-    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
-    private var recognitionTask: SFSpeechRecognitionTask?
-    private var audioEngine = AVAudioEngine()
-    private var tempSegmentTimings: [SegmentTiming] = []
-    private var audioFile: AVAudioFile?
-    private var tempAudioFilename: String?
-    private var recordingActivity: Activity<RecordingActivityAttributes>?
-    private var recordingStartDate: Date = Date()
-    
-    deinit {
-        if isRecording {
-            stopAndSaveRecording(isTerminating: true)
-        }
-        NotificationCenter.default.removeObserver(self)
-    }
-    
+    private(set) var errorMessage = ""
+
+    let waveform = AudioWaveformMonitor()
+
+    @ObservationIgnored private var modelContext: ModelContext?
+    @ObservationIgnored private var transcriptionService: TranscriptionService?
+
+    // The recording in progress.
+    @ObservationIgnored private var isStarting = false
+    /// Set if recording should stop before it has started.
+    @ObservationIgnored private var isStartCancelled = false
+    @ObservationIgnored private var capture: AudioCapture?
+    @ObservationIgnored private var transcriber: LiveTranscriber?
+    @ObservationIgnored private var clock = RecordingClock()
+    @ObservationIgnored private var fileName = ""
+    @ObservationIgnored private var durationTask: Task<Void, Never>?
+    @ObservationIgnored private var activityID: String?
+    @ObservationIgnored private var recordingStartDate = Date.now
+
     private init() {
-        NotificationCenter.default.addObserver(self, selector: #selector(handleRouteChange), name: AVAudioSession.routeChangeNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleInterruption), name: AVAudioSession.interruptionNotification, object: nil)
+        observeAudioSession()
     }
-    
-    func setup(modelContext: ModelContext) {
+
+    func setup(modelContext: ModelContext, transcriptionService: TranscriptionService) {
         self.modelContext = modelContext
+        self.transcriptionService = transcriptionService
     }
-    
-    func startRecording() {
-        startAudioEngine()
-        // Start the Live Activity
-        if ActivityAuthorizationInfo().areActivitiesEnabled {
-            recordingStartDate = Date()
-            let attributes = RecordingActivityAttributes(recordingStartDate: recordingStartDate)
-            let initialState = RecordingActivityAttributes.ContentState(recordingDuration: 0.0, hasFinishedRecording: false)
-            
-            do {
-                recordingActivity = try Activity.request(attributes: attributes, content: .init(state: initialState, staleDate: nil))
-            } catch {
-                print("Error starting Live Activity: \(String(describing: error))")
-            }
-        }
-    }
-    
-    private func startAudioEngine() {
-        guard !isRecording else { return }
-        
+
+    // MARK: - Recording
+
+    func startRecording() async {
+        guard !isRecording, !isStarting else { return }
+        isStarting = true
+        isStartCancelled = false
+        defer { isStarting = false }
+
         guard hasSufficientStorage() else {
             showError("Not enough storage space.")
             return
         }
-        
-        let recordingSession = AVAudioSession.sharedInstance()
+
+        liveTranscript = ""
+        var input: TranscriptionInput?
         do {
-            try recordingSession.setCategory(.record, mode: .measurement, options: .allowBluetooth)
-            try recordingSession.setActive(true, options: .notifyOthersOnDeactivation)
+            if let live = try await LiveTranscriber.start(onUpdate: { [weak self] in self?.liveTranscript = $0 }) {
+                transcriber = live.transcriber
+                input = live.input
+            }
         } catch {
-            showError("Failed to set up audio session: \(error.localizedDescription)")
+            // The recording is transcribed from its file instead.
+            print("Live transcription isn't available: \(error)")
+        }
+
+        guard !isStartCancelled else {
+            await discardTranscriber()
             return
         }
-        
-        let inputNode = audioEngine.inputNode
-        recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
-        guard let recognitionRequest = recognitionRequest else {
-            showError("Unable to create recognition request.")
+
+        do {
+            fileName = "\(UUID().uuidString).m4a"
+            let quality = UserDefaults.standard.string(forKey: AudioQuality.storageKey).flatMap(AudioQuality.init)
+            capture = try await AudioCapture.start(
+                fileURL: Recording.fileURL(for: fileName),
+                quality: quality ?? .medium,
+                monitor: waveform,
+                transcription: input
+            )
+        } catch {
+            await discardTranscriber()
+            try? FileManager.default.removeItem(at: Recording.fileURL(for: fileName))
+            showError("Could not start recording: \(error.localizedDescription)")
             return
         }
-        recognitionRequest.shouldReportPartialResults = true
-        
-        recognitionTask = speechRecognizer.recognitionTask(with: recognitionRequest) { [weak self] result, error in
-            guard let self = self else { return }
-            var isFinal = false
-            if let result = result {
-                self.liveTranscript = result.bestTranscription.formattedString
-                self.tempSegmentTimings = result.bestTranscription.segments.map { SegmentTiming(text: $0.substring, startTime: $0.timestamp) }
-                isFinal = result.isFinal
-            }
-            if error != nil || isFinal {
-                self.stopAndSaveRecording()
-            }
-        }
-        
-        let documentPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        self.tempAudioFilename = "\(Date().toString(dateFormat: "dd-MM-YY_'at'_HH:mm:ss")).m4a"
-        let audioFileURL = documentPath.appendingPathComponent(self.tempAudioFilename!)
-        
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        let selectedQuality = AudioQuality(rawValue: audioQualitySetting) ?? .medium
-        var outputSettings = selectedQuality.settings
-        outputSettings[AVSampleRateKey] = inputFormat.sampleRate
-        outputSettings[AVNumberOfChannelsKey] = inputFormat.channelCount
-        
-        do {
-            try FileManager.default.createDirectory(at: documentPath, withIntermediateDirectories: true, attributes: nil)
-            let audioFile = try AVAudioFile(forWriting: audioFileURL, settings: outputSettings)
-            try (audioFileURL as NSURL).setResourceValue(URLFileProtection.completeUnlessOpen, forKey: .fileProtectionKey)
-            self.audioFile = audioFile
-        } catch {
-            showError("Failed to create audio file: \(error.localizedDescription)")
+
+        guard !isStartCancelled else {
+            capture?.stop()
+            capture = nil
+            await discardTranscriber()
+            try? FileManager.default.removeItem(at: Recording.fileURL(for: fileName))
             return
         }
-        
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] (buffer, time) in
-            guard let self = self else { return }
-            self.recognitionRequest?.append(buffer)
-            do {
-                try self.audioFile?.write(from: buffer)
-            } catch {
-                print("Error writing audio buffer to file: \(error)")
-            }
-            self.updateAudioLevels(from: buffer)
-        }
-        
-        do {
-            audioEngine.prepare()
-            try audioEngine.start()
-            
-            recordingDuration = 0.0
-            isRecording = true
-            isPaused = false
-            startTimer()
-        } catch {
-            showError("Could not start audio engine: \(error.localizedDescription)")
-        }
+
+        clock = RecordingClock()
+        clock.start()
+        recordingDuration = 0
+        isRecording = true
+        isPaused = false
+        recordingStartDate = .now
+        showDuration()
+        startActivity()
     }
-    
+
+    private func discardTranscriber() async {
+        let unused = transcriber
+        transcriber = nil
+        await unused?.cancel()
+    }
+
     func pauseRecording() {
         guard isRecording, !isPaused else { return }
-        audioEngine.pause()
-        stopTimer()
+        capture?.pause()
+        clock.pause()
         isPaused = true
-        Task {
-            await recordingActivity?.end(nil, dismissalPolicy: .immediate)
-        }
+        durationTask?.cancel()
+        recordingDuration = clock.timeInterval()
+        waveform.reset()
+        endActivity()
     }
-    
+
     func resumeRecording() {
         guard isRecording, isPaused else { return }
         do {
-            try audioEngine.start()
-            startTimer()
-            isPaused = false
-                do {
-                    let attributes = RecordingActivityAttributes(recordingStartDate: recordingStartDate)
-                    let currentState = RecordingActivityAttributes.ContentState(recordingDuration: recordingDuration, hasFinishedRecording: false)
-                    recordingActivity = try Activity.request(attributes: attributes, content: .init(state: currentState, staleDate: nil))
-                } catch {
-                    print("Failed to start live activity after resuming")
-                }
+            try capture?.start()
         } catch {
             showError("Failed to resume recording.")
-        }
-    }
-    
-    @MainActor
-    func stopRecording() {
-        if isRecording {
-            recognitionTask?.finish()
-        }
-    }
-    
-    func stopAndSaveRecording(isTerminating: Bool = false) {
-        guard isRecording else { return }
-        
-        isRecording = false
-        isPaused = false
-        stopTimer()
-        
-        if audioEngine.isRunning {
-            audioEngine.stop()
-        }
-        audioEngine.inputNode.removeTap(onBus: 0)
-        
-        recognitionRequest?.endAudio()
-        recognitionTask?.cancel()
-        recognitionTask = nil
-        recognitionRequest = nil
-        
-        self.audioFile = nil
-        
-        do {
-            try AVAudioSession.sharedInstance().setActive(false)
-        } catch {
-            print("Failed to deactivate audio session: \(error)")
-        }
-        
-        audioEngine.reset()
-        
-        guard let context = modelContext, let filename = tempAudioFilename else {
-            DispatchQueue.main.async { self.onRecordingFinished?() }
             return
         }
-        
-        let documentPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let audioFileURL = documentPath.appendingPathComponent(filename)
-        
-        var newRecording: Recording?
-        if recordingDuration > 0.5 {
-            newRecording = Recording(fileName: filename, createdAt: Date(), duration: recordingDuration)
-            
-            if !isTerminating {
-                newRecording?.transcript = liveTranscript
-                do {
-                    let data = try JSONEncoder().encode(tempSegmentTimings)
-                    newRecording?.segmentTimingsData = data
-                } catch {
-                    print("Failed to encode segment timings: \(error)")
-                }
-            } else {
-                newRecording?.isTranscriptFinal = false
-                newRecording?.transcript = "Transcript processing..."
+        clock.start()
+        isPaused = false
+        showDuration()
+        startActivity()
+    }
+
+    /// Saves the recording, then waits for its transcript.
+    func stopRecording() async {
+        isStartCancelled = true
+        let transcriber = self.transcriber
+        guard let recording = saveRecording() else {
+            await transcriber?.cancel()
+            return
+        }
+
+        let duration = recording.duration
+        async let activity: Void = finishActivity(duration: duration)
+        do {
+            guard let transcriber else { throw CancellationError() }
+            let transcript = try await transcriber.finish()
+            // The user may have deleted it in the meantime.
+            if !recording.isDeleted, recording.modelContext != nil {
+                recording.setTranscript(transcript)
+                try modelContext?.save()
             }
-            
-            do {
-                let audioData = try Data(contentsOf: audioFileURL)
-                try audioData.write(to: audioFileURL)
-            } catch {
-                print("Failed to save audio file: \(error)")
-            }
-            
-            if let newRecording = newRecording {
-                context.insert(newRecording)
-                do {
-                    try context.save()
-                } catch {
-                    print("Failed to save recording metadata: \(error)")
-                }
+        } catch {
+            await transcriptionService?.processPendingRecordings()
+        }
+        await activity
+    }
+
+    /// Saves the recording when there's no time to wait for its transcript, which is made at the next launch.
+    func saveBeforeTerminating() {
+        _ = saveRecording()
+    }
+
+    /// Stops and saves the recording without a transcript. Returns `nil` if there's nothing worth saving.
+    private func saveRecording() -> Recording? {
+        guard isRecording else { return nil }
+
+        capture?.stop()
+        capture = nil
+        transcriber = nil
+        clock.pause()
+        durationTask?.cancel()
+        isRecording = false
+        isPaused = false
+        recordingDuration = 0
+        liveTranscript = ""
+        waveform.reset()
+
+        let duration = clock.timeInterval()
+        guard duration > 0.5, let modelContext else {
+            try? FileManager.default.removeItem(at: Recording.fileURL(for: fileName))
+            endActivity()
+            return nil
+        }
+
+        let recording = Recording(fileName: fileName, createdAt: .now, duration: duration)
+        recording.isTranscriptFinal = false
+        modelContext.insert(recording)
+        do {
+            try modelContext.save()
+        } catch {
+            print("Failed to save recording metadata: \(error)")
+        }
+        return recording
+    }
+
+    private func showDuration() {
+        durationTask?.cancel()
+        durationTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                recordingDuration = clock.timeInterval()
+                try? await Task.sleep(for: .milliseconds(100))
             }
         }
-        
-        Task { @MainActor in
-            await recordingActivity?.update(.init(state: .init(recordingDuration: recordingDuration, hasFinishedRecording: true), staleDate: nil))
+    }
+
+    private func showError(_ message: String) {
+        errorMessage = message
+        showErrorAlert = true
+    }
+
+    private func hasSufficientStorage(thresholdMB: Int64 = 50) -> Bool {
+        let values = try? URL.documentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        guard let capacity = values?.volumeAvailableCapacityForImportantUsage else { return false }
+        return capacity > thresholdMB * 1_000_000
+    }
+
+    // MARK: - Live Activity
+
+    private func startActivity() {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        do {
+            activityID = try Activity.request(
+                attributes: RecordingActivityAttributes(recordingStartDate: recordingStartDate),
+                content: .init(state: .init(recordingDuration: recordingDuration, hasFinishedRecording: false), staleDate: nil)
+            ).id
+        } catch {
+            print("Error starting Live Activity: \(error)")
+        }
+    }
+
+    private func endActivity() {
+        guard let activityID else { return }
+        self.activityID = nil
+        Task { await Self.endActivity(activityID) }
+    }
+
+    /// Shows that recording has finished, then ends the activity.
+    private func finishActivity(duration: TimeInterval) async {
+        guard let activityID else { return }
+        self.activityID = nil
+        await Self.endActivity(activityID, finishedDuration: duration)
+    }
+
+    nonisolated private static func endActivity(_ id: String, finishedDuration: TimeInterval? = nil) async {
+        guard let activity = Activity<RecordingActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
+        if let finishedDuration {
+            await activity.update(.init(state: .init(recordingDuration: finishedDuration, hasFinishedRecording: true), staleDate: nil))
             // Wait for the animation to complete
             try? await Task.sleep(for: .seconds(2))
-            await recordingActivity?.end(nil, dismissalPolicy: .immediate)
         }
-        
-        resetRecorderState()
-        
-        DispatchQueue.main.async {
-            self.onRecordingFinished?()
-        }
+        await activity.end(nil, dismissalPolicy: .immediate)
     }
-    
-    private func resetRecorderState() {
-        recordingDuration = 0.0
-        liveTranscript = ""
-        tempSegmentTimings = []
-        audioLevels = Array(repeating: 0.0, count: 50)
-    }
-    
-    private func updateAudioLevels(from buffer: AVAudioPCMBuffer) {
-        guard let channelData = buffer.floatChannelData else { return }
-        let channelDataValue = channelData.pointee
-        
-        var rms: Float = 0.0
-        vDSP_rmsqv(channelDataValue, vDSP_Stride(buffer.stride), &rms, vDSP_Length(buffer.frameLength))
-        
-        let scalingFactor: Float = 40.0
-        let normalizedRms = min(max(0, rms * scalingFactor), 1)
-        
-        Task { @MainActor in
-            self.audioLevels.removeFirst()
-            self.audioLevels.append(normalizedRms)
-        }
-    }
-    
-    private func showError(_ message: String) {
-        Task { @MainActor in
-            self.errorMessage = message
-            if self.isRecording {
-                self.stopAndSaveRecording()
+
+    // MARK: - Audio session
+
+    private func observeAudioSession() {
+        Task { [weak self] in
+            let reasons = NotificationCenter.default.notifications(named: AVAudioSession.routeChangeNotification)
+                .compactMap { $0.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt }
+            for await reason in reasons {
+                await self?.routeChanged(AVAudioSession.RouteChangeReason(rawValue: reason))
             }
-            try? await Task.sleep(for: .seconds(0.2))
-            self.showErrorAlert = true
         }
-    }
-    
-    @objc private func handleRouteChange(notification: Notification) {
-        guard let userInfo = notification.userInfo,
-              let reasonValue = userInfo[AVAudioSessionRouteChangeReasonKey] as? UInt,
-              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
-        
-        if reason != .categoryChange {
-            if isRecording {
-                self.showError("Audio device changed. Recording stopped and saved.")
-            }
-            resetAudioSource()
-        }
-    }
-    
-    @objc func handleInterruption(notification: Notification) {
-        guard let userInfo = notification.userInfo,
-              let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
-              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
-        
-        if type == .began {
-            if isRecording && !isPaused {
-                pauseRecording()
-            }
-        } else if type == .ended {
-            if let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
-                let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-                if options.contains(.shouldResume) && isPaused {
-                    resumeRecording()
+        Task { [weak self] in
+            let interruptions = NotificationCenter.default.notifications(named: AVAudioSession.interruptionNotification)
+                .compactMap { notification -> (type: UInt, options: UInt)? in
+                    guard let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return nil }
+                    return (type, notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
                 }
+            for await interruption in interruptions {
+                self?.interrupted(
+                    AVAudioSession.InterruptionType(rawValue: interruption.type),
+                    options: AVAudioSession.InterruptionOptions(rawValue: interruption.options)
+                )
             }
         }
     }
-    
-    private func hasSufficientStorage(thresholdMB: Double = 50.0) -> Bool {
-        if let path = NSSearchPathForDirectoriesInDomains(.documentDirectory, .userDomainMask, true).first {
-            do {
-                let attributes = try FileManager.default.attributesOfFileSystem(forPath: path)
-                if let freeSize = attributes[.systemFreeSize] as? NSNumber {
-                    return (freeSize.doubleValue / (1024 * 1024)) > thresholdMB
-                }
-            } catch {
-                print("Error getting storage attributes: \(error)")
-            }
+
+    /// Stops recording if the microphone changes, because the new one's audio may not fit the file.
+    private func routeChanged(_ reason: AVAudioSession.RouteChangeReason?) async {
+        guard let reason, reason != .categoryChange, isRecording else { return }
+        showError("Audio device changed. Recording stopped and saved.")
+        await stopRecording()
+    }
+
+    private func interrupted(_ type: AVAudioSession.InterruptionType?, options: AVAudioSession.InterruptionOptions) {
+        switch type {
+        case .began: pauseRecording()
+        case .ended where options.contains(.shouldResume): resumeRecording()
+        default: break
         }
-        return false
-    }
-    
-    private func startTimer() {
-        recordingTimer?.invalidate()
-        recordingTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-            self?.recordingDuration += 0.05
-        }
-    }
-    
-    private func stopTimer() {
-        recordingTimer?.invalidate()
-        recordingTimer = nil
-    }
-    
-    private func resetAudioSource() {
-        audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
-        audioEngine = AVAudioEngine()
     }
 }

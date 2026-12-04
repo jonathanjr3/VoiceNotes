@@ -8,51 +8,44 @@
 import SwiftUI
 
 struct PlaybackView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
     @State private var audioPlayer = AudioPlayer()
     @State private var sliderValue: Double = 0
+    @State private var isScrubbing = false
     
     @Bindable var recording: Recording
-    
-    let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .long
-        formatter.timeStyle = .short
-        return formatter
-    }()
-    
+
     var body: some View {
         VStack(spacing: 15) {
-            Text(recording.createdAt, formatter: dateFormatter)
+            Text(recording.createdAt.formatted(date: .long, time: .shortened))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             
-            LiveWaveformView(audioLevels: audioPlayer.playbackLevels, color: .accentColor)
+            WaveformView(monitor: audioPlayer.waveform, automaticColor: .accentColor)
                 .frame(height: 100)
                 .background(Color.gray.opacity(0.3))
                 .cornerRadius(12)
             
             VStack(alignment: .leading) {
-                if recording.transcript.isEmpty {
+                if !recording.isTranscriptFinal {
+                    ContentUnavailableView("Transcribing audio...", systemImage: "text.badge.plus")
+                } else if recording.transcript.isEmpty {
                     ContentUnavailableView("Couldn't transcribe audio", systemImage: "text.badge.xmark")
                 } else {
                     HStack {
                         Label("Transcript", systemImage: "quote.bubble")
                             .font(.footnote)
                         Spacer()
-                        Image(systemName: "document.on.document")
-                            .onTapGesture {
-                                UIPasteboard.general.string = recording.transcript
-                            }
+                        Button("Copy Transcript", systemImage: "document.on.document") {
+                            UIPasteboard.general.string = recording.transcript
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
                     }
                     Divider()
                     ScrollView {
-                        Text(highlightedTranscript())
-                            .textSelection(.enabled)
-                            .font(.body)
-                            .fontWeight(.semibold)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        TranscriptText(
+                            segments: audioPlayer.segments, highlightedIndex: audioPlayer.highlightedSegmentIndex
+                        )
                     }
                 }
             }
@@ -61,13 +54,16 @@ struct PlaybackView: View {
             .background(Color.gray.opacity(0.3))
             .cornerRadius(12)
             
-            Slider(value: $sliderValue, in: 0...audioPlayer.duration, onEditingChanged: { editing in
+            Slider(value: $sliderValue, in: 0...max(audioPlayer.duration, 0.1), onEditingChanged: { editing in
+                isScrubbing = editing
                 if !editing {
                     audioPlayer.seek(to: sliderValue)
                 }
             })
             .onChange(of: audioPlayer.currentPlaybackTime) { _, newTime in
-                sliderValue = newTime
+                if !isScrubbing {
+                    sliderValue = newTime
+                }
             }
             
             HStack {
@@ -112,23 +108,41 @@ struct PlaybackView: View {
         .onAppear {
             audioPlayer.prepareAudioPlayback(recording: recording)
         }
+        .onChange(of: recording.isTranscriptFinal) {
+            audioPlayer.showTranscript(of: recording)
+        }
+        .task {
+            await audioPlayer.followRouteChanges()
+        }
         .onDisappear {
             audioPlayer.stopPlayback()
         }
     }
-    
-    private func highlightedTranscript() -> AttributedString {
-        var attributedString = AttributedString()
-        
-        for (index, segment) in recording.segmentTimings.enumerated() {
-            var segmentString = AttributedString(segment.text + " ")
-            if index == audioPlayer.highlightedSegmentIndex {
-                segmentString.foregroundColor = Color.accentColor
-                segmentString.font = .body.bold()
+}
+
+/// A view of its own, so that the text is only made again when another segment is highlighted.
+private struct TranscriptText: View {
+    let segments: [SegmentTiming]
+    let highlightedIndex: Int?
+
+    var body: some View {
+        Text(transcript)
+            .textSelection(.enabled)
+            .font(.body)
+            .fontWeight(.semibold)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var transcript: AttributedString {
+        var transcript = AttributedString()
+        for (index, segment) in segments.enumerated() {
+            var text = AttributedString(segment.text + " ")
+            if index == highlightedIndex {
+                text.foregroundColor = .accentColor
+                text.font = .body.bold()
             }
-            attributedString.append(segmentString)
+            transcript.append(text)
         }
-        
-        return attributedString
+        return transcript
     }
 }

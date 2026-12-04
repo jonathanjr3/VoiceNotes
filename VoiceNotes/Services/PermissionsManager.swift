@@ -5,39 +5,24 @@
 //  Created by Jonathan Rajya on 07/07/2025.
 //
 
-import SwiftUI
 import AVFoundation
-import Speech
+import Observation
 
-@Observable final class PermissionsManager {
+@MainActor
+@Observable
+final class PermissionsManager {
     var micPermission: AVAudioApplication.recordPermission = .undetermined
-    var speechPermission: SFSpeechRecognizerAuthorizationStatus = .notDetermined
-    
+
+    /// Transcription happens on the device, so it needs no permission.
     var canRecord: Bool {
-        micPermission == .granted && speechPermission == .authorized
+        micPermission == .granted
     }
-    
-    func requestPermissions() {
-        requestMicPermission()
-        requestSpeechPermission()
-    }
-    
-    private func requestMicPermission() {
-        Task { @MainActor in
+
+    /// Asks for permission if the user hasn't been asked yet.
+    func requestPermissions() async {
+        micPermission = AVAudioApplication.shared.recordPermission
+        if micPermission == .undetermined {
             micPermission = await AVAudioApplication.requestRecordPermission() ? .granted : .denied
         }
-    }
-    
-    private func requestSpeechPermission() {
-        SFSpeechRecognizer.requestAuthorization { [weak self] status in
-            DispatchQueue.main.async {
-                self?.speechPermission = status
-            }
-        }
-    }
-    
-    func checkPermissions() {
-        micPermission = AVAudioApplication.shared.recordPermission
-        speechPermission = SFSpeechRecognizer.authorizationStatus()
     }
 }

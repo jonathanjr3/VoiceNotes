@@ -7,15 +7,7 @@
 
 import Foundation
 
-extension Date {
-    func toString(dateFormat format: String) -> String {
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = format
-        return dateFormatter.string(from: self)
-    }
-}
-
-extension TimeInterval {
+nonisolated extension TimeInterval {
     func asString() -> String {
         let minutes = Int(self) / 60
         let seconds = Int(self) % 60

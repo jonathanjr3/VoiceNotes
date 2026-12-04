@@ -11,7 +11,6 @@ import SwiftUI
 @main
 struct VoiceNotesWidgetBundle: WidgetBundle {
     var body: some Widget {
-//        VoiceNotesWidgetControl()
         VoiceNotesWidgetLiveActivity()
     }
 }
